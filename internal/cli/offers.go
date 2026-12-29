@@ -197,6 +197,10 @@ func writeOffersOutput(writer io.Writer, output string, collectedAt time.Time, r
 	default:
 		return errors.New("unsupported offers output")
 	}
+	return writeOutputBuffer(writer, &encoded)
+}
+
+func writeOutputBuffer(writer io.Writer, encoded *bytes.Buffer) error {
 	value := encoded.Bytes()
 	written, err := writer.Write(value)
 	if err != nil {

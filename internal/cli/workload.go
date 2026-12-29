@@ -40,19 +40,8 @@ func runPresets(args []string, stdout, stderr io.Writer) int {
 func runWorkload(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("workload", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	preset := flags.String("preset", "", "workload preset")
 	output := flags.String("output", "text", "output format: text or json")
-	concurrency := flags.Int("concurrency", -1, "concurrent requests")
-	requestRate := flags.Float64("requests-per-second", -1, "request rate")
-	inputTokens := flags.Int64("input-tokens", -1, "input tokens per request")
-	outputTokens := flags.Int64("output-tokens", -1, "output tokens per request")
-	activeHours := flags.Float64("active-hours-per-day", -1, "active hours per day")
-	maxTTFT := flags.Int64("max-ttft-ms", -1, "maximum time to first token in milliseconds")
-	minDecode := flags.Float64("min-decode-tps", -1, "minimum decode tokens per second")
-	totalInput := flags.Int64("total-input-tokens", -1, "batch input token total")
-	totalOutput := flags.Int64("total-output-tokens", -1, "batch output token total")
-	deadline := flags.Int64("deadline-seconds", -1, "batch deadline in seconds")
-	shutdown := flags.String("shutdown-on-completion", "", "true or false")
+	expand := registerWorkloadFlags(flags)
 
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -68,26 +57,7 @@ func runWorkload(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "workload: unexpected arguments: %q\n", flags.Args())
 		return 2
 	}
-	if strings.TrimSpace(*preset) == "" {
-		_, _ = fmt.Fprintln(stderr, "workload: -preset is required")
-		return 2
-	}
-	supplied := make(map[string]bool)
-	flags.Visit(func(item *flag.Flag) {
-		supplied[item.Name] = true
-	})
-
-	profile, err := workload.Resolve(*preset)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "workload: %v\n", err)
-		return 2
-	}
-	overrides, err := buildOverrides(supplied, *concurrency, *requestRate, *inputTokens, *outputTokens, *activeHours, *maxTTFT, *minDecode, *totalInput, *totalOutput, *deadline, *shutdown)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "workload: %v\n", err)
-		return 2
-	}
-	profile, err = overrides.Apply(profile)
+	profile, err := expand()
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "workload: %v\n", err)
 		return 2
@@ -97,6 +67,40 @@ func runWorkload(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func registerWorkloadFlags(flags *flag.FlagSet) func() (workload.Profile, error) {
+	preset := flags.String("preset", "", "workload preset")
+	concurrency := flags.Int("concurrency", -1, "concurrent requests")
+	requestRate := flags.Float64("requests-per-second", -1, "request rate")
+	inputTokens := flags.Int64("input-tokens", -1, "input tokens per request")
+	outputTokens := flags.Int64("output-tokens", -1, "output tokens per request")
+	activeHours := flags.Float64("active-hours-per-day", -1, "active hours per day")
+	maxTTFT := flags.Int64("max-ttft-ms", -1, "maximum time to first token in milliseconds")
+	minDecode := flags.Float64("min-decode-tps", -1, "minimum decode tokens per second")
+	totalInput := flags.Int64("total-input-tokens", -1, "batch input token total")
+	totalOutput := flags.Int64("total-output-tokens", -1, "batch output token total")
+	deadline := flags.Int64("deadline-seconds", -1, "batch deadline in seconds")
+	shutdown := flags.String("shutdown-on-completion", "", "true or false")
+
+	return func() (workload.Profile, error) {
+		if strings.TrimSpace(*preset) == "" {
+			return workload.Profile{}, errors.New("-preset is required")
+		}
+		supplied := make(map[string]bool)
+		flags.Visit(func(item *flag.Flag) {
+			supplied[item.Name] = true
+		})
+		profile, err := workload.Resolve(*preset)
+		if err != nil {
+			return workload.Profile{}, err
+		}
+		overrides, err := buildOverrides(supplied, *concurrency, *requestRate, *inputTokens, *outputTokens, *activeHours, *maxTTFT, *minDecode, *totalInput, *totalOutput, *deadline, *shutdown)
+		if err != nil {
+			return workload.Profile{}, err
+		}
+		return overrides.Apply(profile)
+	}
 }
 
 func buildOverrides(supplied map[string]bool, concurrency int, requestRate float64, inputTokens, outputTokens int64, activeHours float64, maxTTFT int64, minDecode float64, totalInput, totalOutput, deadline int64, shutdown string) (workload.Overrides, error) {

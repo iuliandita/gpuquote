@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-const help = "gpuquote commands: help, presets, workload, offers\n"
+const help = "gpuquote commands: help, presets, workload, offers, fit\n"
 
 func Run(args []string, stdout, stderr io.Writer) int {
 	return run(args, stdout, stderr, dependencies{
@@ -33,6 +33,8 @@ func run(args []string, stdout, stderr io.Writer, deps dependencies) int {
 		return runPresets(args[1:], stdout, stderr)
 	case "workload":
 		return runWorkload(args[1:], stdout, stderr)
+	case "fit":
+		return runFit(args[1:], stdout, stderr, deps)
 	case "offers":
 		return runOffers(args[1:], stdout, stderr, deps)
 	default:
