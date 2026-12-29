@@ -20,6 +20,15 @@ var configExtractedKeys = map[string]struct{}{
 	"num_attention_heads":     {},
 	"num_key_value_heads":     {},
 	"head_dim":                {},
+	"intermediate_size":       {},
+	"auto_map":                {},
+	"layer_types":             {},
+	"kv_lora_rank":            {},
+	"vision_config":           {},
+	"audio_config":            {},
+	"text_config":             {},
+	"num_experts":             {},
+	"num_local_experts":       {},
 }
 
 func parseConfigJSON(payload []byte) (ModelMetadata, *ResolutionError) {
@@ -103,6 +112,12 @@ func parseConfigJSON(payload []byte) (ModelMetadata, *ResolutionError) {
 				return ModelMetadata{}, decodeErr
 			}
 			metadata.HiddenSize = value
+		case "intermediate_size":
+			value, decodeErr := decodeOptionalConfigUint64(decoder)
+			if decodeErr != nil {
+				return ModelMetadata{}, decodeErr
+			}
+			metadata.IntermediateSize = value
 		case "num_attention_heads":
 			value, decodeErr := decodeOptionalConfigUint64(decoder)
 			if decodeErr != nil {
@@ -124,6 +139,31 @@ func parseConfigJSON(payload []byte) (ModelMetadata, *ResolutionError) {
 			if value != nil {
 				valueCopy := *value
 				metadata.ValueHeadDimension = &valueCopy
+			}
+		case "auto_map", "kv_lora_rank", "vision_config", "audio_config", "text_config":
+			var raw json.RawMessage
+			if err := decoder.Decode(&raw); err != nil {
+				return ModelMetadata{}, newHubResolutionError(FailureInvalidResponse, 0, 0)
+			}
+			metadata.UnsupportedLayout = metadata.UnsupportedLayout || string(raw) != "null"
+		case "num_experts", "num_local_experts":
+			var count *uint64
+			if err := decoder.Decode(&count); err != nil {
+				return ModelMetadata{}, newHubResolutionError(FailureInvalidResponse, 0, 0)
+			}
+			metadata.UnsupportedLayout = metadata.UnsupportedLayout || count != nil && *count > 0
+		case "layer_types":
+			var types []string
+			if err := decoder.Decode(&types); err != nil {
+				return ModelMetadata{}, newHubResolutionError(FailureInvalidResponse, 0, 0)
+			}
+			for _, layerType := range types {
+				if layerType != "full_attention" && layerType != "sliding_attention" {
+					metadata.UnsupportedLayout = true
+				}
+				if layerType != types[0] {
+					metadata.UnsupportedLayout = true
+				}
 			}
 		default:
 			if decodeErr := skipConfigValue(decoder); decodeErr != nil {

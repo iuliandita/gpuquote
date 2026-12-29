@@ -23,9 +23,10 @@ const (
 )
 
 type hubHTTP struct {
-	client *http.Client
-	token  string
-	now    func() time.Time
+	client        *http.Client
+	token         string
+	now           func() time.Time
+	allowRedirect func(*url.URL) bool
 }
 
 func (h *hubHTTP) getJSON(ctx context.Context, endpoint string, limit int64, target any) *ResolutionError {
@@ -151,8 +152,13 @@ func (h *hubHTTP) doGET(ctx context.Context, endpoint string, header http.Header
 	}
 	clonedClient := *baseClient
 	clonedClient.Jar = nil
-	clonedClient.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
+	clonedClient.CheckRedirect = func(next *http.Request, previous []*http.Request) error {
+		if h == nil || h.token != "" || h.allowRedirect == nil || len(previous) != 1 ||
+			!validHubEndpoint(next.URL.String()) || !h.allowRedirect(next.URL) {
+			return http.ErrUseLastResponse
+		}
+		next.Header.Del("Referer")
+		return nil
 	}
 	response, err := clonedClient.Do(request)
 	if err != nil {

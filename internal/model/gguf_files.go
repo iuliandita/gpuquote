@@ -395,16 +395,43 @@ func mergeGGUFParts(repository Repository, group ggufGroup, parts []parsedGGUFPa
 
 	baseline := orderedParts[0]
 	tensorTypes := make(map[uint32]struct{})
-	for _, part := range orderedParts {
-		if part.order != baseline.order || part.gguf.Version != baseline.gguf.Version ||
-			!equalGGUFModelMetadata(part.model, baseline.model) ||
-			!equalUint32Pointers(part.gguf.FileType, baseline.gguf.FileType) ||
-			!equalUint32Pointers(part.gguf.QuantizationVersion, baseline.gguf.QuantizationVersion) {
+	tensorNames := make(map[string]struct{})
+	for index, part := range orderedParts {
+		if part.order != baseline.order || part.gguf.Version != baseline.gguf.Version {
 			return Artifact{}, errInvalidGGUFArtifact
+		}
+		// The standard splitter stores model metadata in the first part only.
+		// Additional metadata, if present, must agree with the first part.
+		if index > 0 && !consistentGGUFMetadata(baseline, part) {
+			return Artifact{}, errInvalidGGUFArtifact
+		}
+		if part.tensorNames != nil {
+			if len(orderedParts) > 1 {
+				if part.splitIndex == nil || *part.splitIndex != uint64(index) ||
+					part.splitCount == nil || *part.splitCount != uint64(len(orderedParts)) ||
+					part.splitTensors == nil || !equalUint64Pointers(part.splitTensors, baseline.splitTensors) {
+					return Artifact{}, errInvalidGGUFArtifact
+				}
+			} else if part.splitCount != nil && *part.splitCount > 1 ||
+				part.splitIndex != nil && *part.splitIndex != 0 {
+				return Artifact{}, errInvalidGGUFArtifact
+			}
+			for name := range part.tensorNames {
+				if _, exists := tensorNames[name]; exists {
+					return Artifact{}, errInvalidGGUFArtifact
+				}
+				tensorNames[name] = struct{}{}
+			}
+			if len(tensorNames) > maxGGUFTensorCount {
+				return Artifact{}, errInvalidGGUFArtifact
+			}
 		}
 		for _, tensorType := range part.gguf.TensorTypes {
 			tensorTypes[tensorType] = struct{}{}
 		}
+	}
+	if len(orderedParts) > 1 && baseline.splitTensors != nil && *baseline.splitTensors != uint64(len(tensorNames)) {
+		return Artifact{}, errInvalidGGUFArtifact
 	}
 	mergedTypes := make([]uint32, 0, len(tensorTypes))
 	for tensorType := range tensorTypes {
@@ -443,10 +470,19 @@ func validParsedGGUFPart(part parsedGGUFPart) bool {
 	}
 }
 
+func consistentGGUFMetadata(baseline, part parsedGGUFPart) bool {
+	empty := ModelMetadata{Architectures: []string{}}
+	return (equalGGUFModelMetadata(part.model, empty) || equalGGUFModelMetadata(part.model, baseline.model)) &&
+		(part.gguf.FileType == nil || equalUint32Pointers(part.gguf.FileType, baseline.gguf.FileType)) &&
+		(part.gguf.QuantizationVersion == nil || equalUint32Pointers(part.gguf.QuantizationVersion, baseline.gguf.QuantizationVersion))
+}
+
 func equalGGUFModelMetadata(left, right ModelMetadata) bool {
 	return left.ModelType == right.ModelType &&
 		left.DeclaredDType == right.DeclaredDType &&
 		left.DeclaredQuantization == right.DeclaredQuantization &&
+		left.UnsupportedLayout == right.UnsupportedLayout &&
+		equalUint64Pointers(left.IntermediateSize, right.IntermediateSize) &&
 		reflect.DeepEqual(left.Architectures, right.Architectures) &&
 		equalUint64Pointers(left.ContextLength, right.ContextLength) &&
 		equalUint64Pointers(left.LayerCount, right.LayerCount) &&

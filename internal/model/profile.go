@@ -35,31 +35,35 @@ const (
 )
 
 const (
-	ReasonUnsafePath         ReasonCode = "unsafe_path"
-	ReasonMissingFile        ReasonCode = "missing_file"
-	ReasonInvalidSize        ReasonCode = "invalid_size"
-	ReasonDuplicateEntry     ReasonCode = "duplicate_entry"
-	ReasonAmbiguousArtifact  ReasonCode = "ambiguous_artifact"
-	ReasonUnsupportedFormat  ReasonCode = "unsupported_format"
-	ReasonInvalidMetadata    ReasonCode = "invalid_metadata"
-	ReasonMetadataMissing    ReasonCode = "metadata_missing"
-	ReasonMetadataConflict   ReasonCode = "metadata_conflict"
-	ReasonPickleUnsupported  ReasonCode = "pickle_unsupported"
-	ReasonArithmeticOverflow ReasonCode = "arithmetic_overflow"
+	ReasonUnsafePath          ReasonCode = "unsafe_path"
+	ReasonMissingFile         ReasonCode = "missing_file"
+	ReasonInvalidSize         ReasonCode = "invalid_size"
+	ReasonDuplicateEntry      ReasonCode = "duplicate_entry"
+	ReasonAmbiguousArtifact   ReasonCode = "ambiguous_artifact"
+	ReasonUnsupportedFormat   ReasonCode = "unsupported_format"
+	ReasonInvalidMetadata     ReasonCode = "invalid_metadata"
+	ReasonMetadataMissing     ReasonCode = "metadata_missing"
+	ReasonMetadataConflict    ReasonCode = "metadata_conflict"
+	ReasonMetadataUnavailable ReasonCode = "metadata_unavailable"
+	ReasonMetadataTooLarge    ReasonCode = "metadata_too_large"
+	ReasonPickleUnsupported   ReasonCode = "pickle_unsupported"
+	ReasonArithmeticOverflow  ReasonCode = "arithmetic_overflow"
 )
 
 const (
-	ReasonMessageUnsafePath         = "repository path is unsafe"
-	ReasonMessageMissingFile        = "required artifact file is missing"
-	ReasonMessageInvalidSize        = "artifact size is invalid"
-	ReasonMessageDuplicateEntry     = "artifact entry is duplicated"
-	ReasonMessageAmbiguousArtifact  = "artifact selection is ambiguous"
-	ReasonMessageUnsupportedFormat  = "artifact format is unsupported"
-	ReasonMessageInvalidMetadata    = "artifact metadata is invalid"
-	ReasonMessageMetadataMissing    = "required artifact metadata is missing"
-	ReasonMessageMetadataConflict   = "artifact metadata conflicts across sources"
-	ReasonMessagePickleUnsupported  = "pickle-based weights are unsupported"
-	ReasonMessageArithmeticOverflow = "artifact size arithmetic overflow"
+	ReasonMessageUnsafePath          = "repository path is unsafe"
+	ReasonMessageMissingFile         = "required artifact file is missing"
+	ReasonMessageInvalidSize         = "artifact size is invalid"
+	ReasonMessageDuplicateEntry      = "artifact entry is duplicated"
+	ReasonMessageAmbiguousArtifact   = "artifact selection is ambiguous"
+	ReasonMessageUnsupportedFormat   = "artifact format is unsupported"
+	ReasonMessageInvalidMetadata     = "artifact metadata is invalid"
+	ReasonMessageMetadataMissing     = "required artifact metadata is missing"
+	ReasonMessageMetadataConflict    = "artifact metadata conflicts across sources"
+	ReasonMessageMetadataUnavailable = "artifact metadata could not be retrieved"
+	ReasonMessageMetadataTooLarge    = "artifact metadata exceeds size limit"
+	ReasonMessagePickleUnsupported   = "pickle-based weights are unsupported"
+	ReasonMessageArithmeticOverflow  = "artifact size arithmetic overflow"
 )
 
 const (
@@ -114,6 +118,8 @@ type ModelMetadata struct {
 	DeclaredQuantization string   `json:"declared_quantization,omitempty"`
 	ContextLength        *uint64  `json:"context_length,omitempty"`
 	LayerCount           *uint64  `json:"layer_count,omitempty"`
+	IntermediateSize     *uint64  `json:"intermediate_size,omitempty"`
+	UnsupportedLayout    bool     `json:"unsupported_layout,omitempty"`
 	HiddenSize           *uint64  `json:"hidden_size,omitempty"`
 	AttentionHeadCount   *uint64  `json:"attention_head_count,omitempty"`
 	KVHeadCount          *uint64  `json:"kv_head_count,omitempty"`
@@ -252,6 +258,7 @@ func cloneModelMetadata(metadata ModelMetadata) ModelMetadata {
 	cloned.ContextLength = cloneUint64Pointer(metadata.ContextLength)
 	cloned.LayerCount = cloneUint64Pointer(metadata.LayerCount)
 	cloned.HiddenSize = cloneUint64Pointer(metadata.HiddenSize)
+	cloned.IntermediateSize = cloneUint64Pointer(metadata.IntermediateSize)
 	cloned.AttentionHeadCount = cloneUint64Pointer(metadata.AttentionHeadCount)
 	cloned.KVHeadCount = cloneUint64Pointer(metadata.KVHeadCount)
 	cloned.KeyHeadDimension = cloneUint64Pointer(metadata.KeyHeadDimension)

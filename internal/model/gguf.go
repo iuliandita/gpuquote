@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -63,10 +64,16 @@ func (err *needMore) RequiredPrefixLength() int {
 }
 
 type parsedGGUFPart struct {
-	path  string
-	model ModelMetadata
-	gguf  GGUFMetadata
-	order ggufByteOrder
+	path         string
+	model        ModelMetadata
+	gguf         GGUFMetadata
+	order        ggufByteOrder
+	splitIndex   *uint64
+	splitCount   *uint64
+	splitTensors *uint64
+	tensorNames  map[string]struct{}
+	headerLength int
+	maxOffset    uint64
 }
 
 type ggufParsedValue struct {
@@ -202,9 +209,9 @@ func parseGGUFWithOrder(
 		return parsedGGUFPart{}, err
 	}
 
-	values := make(map[string]ggufParsedValue, int(metadataCount))
+	values := make(map[string]ggufParsedValue, int(min(metadataCount, 4096)))
 	for metadataIndex := uint64(0); metadataIndex < metadataCount; metadataIndex++ {
-		key, keyErr := cursor.readString(maxGGUFMetadataKey, false)
+		key, keyErr := cursor.readString(maxGGUFMetadataKey)
 		if keyErr != nil {
 			return parsedGGUFPart{}, keyErr
 		}
@@ -218,7 +225,7 @@ func parseGGUFWithOrder(
 		if typeErr != nil {
 			return parsedGGUFPart{}, typeErr
 		}
-		value, valueErr := cursor.readValue(valueType, true)
+		value, valueErr := cursor.readValue(valueType, valueType != ggufTypeString || key == "general.architecture" || key == "general.type")
 		if valueErr != nil {
 			return parsedGGUFPart{}, valueErr
 		}
@@ -229,10 +236,28 @@ func parseGGUFWithOrder(
 	if metadataErr != nil {
 		return parsedGGUFPart{}, metadataErr
 	}
-	tensorNames := make(map[string]struct{}, int(tensorCount))
+	part := parsedGGUFPart{path: path, model: model, gguf: gguf, order: order}
+	for _, field := range []struct {
+		key    string
+		kind   uint32
+		target **uint64
+	}{
+		{"split.no", ggufTypeUint16, &part.splitIndex},
+		{"split.count", ggufTypeUint16, &part.splitCount},
+		{"split.tensors.count", ggufTypeInt32, &part.splitTensors},
+	} {
+		if value, present := values[field.key]; present {
+			if value.typeID != field.kind || value.uint64 > math.MaxInt32 {
+				return parsedGGUFPart{}, errInvalidGGUFMetadata
+			}
+			number := value.uint64
+			*field.target = &number
+		}
+	}
+	tensorNames := make(map[string]struct{}, int(min(tensorCount, 4096)))
 	tensorTypes := make(map[uint32]struct{})
 	for tensorIndex := uint64(0); tensorIndex < tensorCount; tensorIndex++ {
-		name, nameErr := cursor.readString(maxGGUFTensorNameBytes, false)
+		name, nameErr := cursor.readString(maxGGUFTensorNameBytes)
 		if nameErr != nil {
 			return parsedGGUFPart{}, nameErr
 		}
@@ -253,22 +278,26 @@ func parseGGUFWithOrder(
 		if err := cursor.addWork(uint64(dimensionCount)); err != nil {
 			return parsedGGUFPart{}, err
 		}
+		elements := uint64(1)
 		for dimensionIndex := uint32(0); dimensionIndex < dimensionCount; dimensionIndex++ {
 			dimension, dimensionValueErr := cursor.readUint64()
 			if dimensionValueErr != nil {
 				return parsedGGUFPart{}, dimensionValueErr
 			}
-			if dimension == 0 {
+			if dimension == 0 || elements > math.MaxUint64/dimension {
 				return parsedGGUFPart{}, errInvalidGGUFMetadata
 			}
+			elements *= dimension
 		}
 		tensorType, tensorTypeErr := cursor.readUint32()
 		if tensorTypeErr != nil {
 			return parsedGGUFPart{}, tensorTypeErr
 		}
-		if _, offsetErr := cursor.readUint64(); offsetErr != nil {
+		offset, offsetErr := cursor.readUint64()
+		if offsetErr != nil {
 			return parsedGGUFPart{}, offsetErr
 		}
+		part.maxOffset = max(part.maxOffset, offset)
 		tensorTypes[tensorType] = struct{}{}
 	}
 	gguf.TensorTypes = make([]uint32, 0, len(tensorTypes))
@@ -281,7 +310,10 @@ func parseGGUFWithOrder(
 	if model.Validate() != nil || gguf.Validate() != nil {
 		return parsedGGUFPart{}, errInvalidGGUFMetadata
 	}
-	return parsedGGUFPart{path: path, model: model, gguf: gguf, order: order}, nil
+	part.gguf = gguf
+	part.tensorNames = tensorNames
+	part.headerLength = cursor.offset
+	return part, nil
 }
 
 func buildStructuredGGUFMetadata(
@@ -290,6 +322,12 @@ func buildStructuredGGUFMetadata(
 ) (ModelMetadata, GGUFMetadata, error) {
 	model := ModelMetadata{Architectures: []string{}}
 	gguf := GGUFMetadata{Version: version, TensorTypes: []uint32{}}
+	if value, present := values["general.type"]; present {
+		if value.typeID != ggufTypeString || !isNormalizedToken(value.text) {
+			return ModelMetadata{}, GGUFMetadata{}, errInvalidGGUFMetadata
+		}
+		model.UnsupportedLayout = value.text != "model"
+	}
 	if value, present := values["general.architecture"]; present {
 		if value.typeID != ggufTypeString || !isNormalizedToken(value.text) {
 			return ModelMetadata{}, GGUFMetadata{}, errInvalidGGUFMetadata
@@ -310,21 +348,37 @@ func buildStructuredGGUFMetadata(
 		}
 		gguf.QuantizationVersion = &parsed
 	}
-	if model.ModelType == "" {
-		return model, gguf, nil
-	}
-
 	critical := []struct {
 		suffix string
 		target **uint64
 	}{
 		{suffix: ".context_length", target: &model.ContextLength},
 		{suffix: ".embedding_length", target: &model.HiddenSize},
+		{suffix: ".feed_forward_length", target: &model.IntermediateSize},
 		{suffix: ".block_count", target: &model.LayerCount},
 		{suffix: ".attention.head_count", target: &model.AttentionHeadCount},
 		{suffix: ".attention.head_count_kv", target: &model.KVHeadCount},
 		{suffix: ".attention.key_length", target: &model.KeyHeadDimension},
 		{suffix: ".attention.value_length", target: &model.ValueHeadDimension},
+	}
+	if model.ModelType == "" {
+		// A later split may omit model metadata entirely. Architecture-dependent
+		// dimensions without an architecture cannot be verified against it.
+		for key := range values {
+			for _, field := range critical {
+				if strings.HasSuffix(key, field.suffix) {
+					return ModelMetadata{}, GGUFMetadata{}, errInvalidGGUFMetadata
+				}
+			}
+		}
+		return model, gguf, nil
+	}
+	for key := range values {
+		if strings.HasPrefix(key, model.ModelType+".ssm.") ||
+			key == model.ModelType+".attention.kv_lora_rank" || strings.HasPrefix(key, "clip.") ||
+			key == model.ModelType+".expert_count" && values[key].uint64 != 0 {
+			model.UnsupportedLayout = true
+		}
 	}
 	for _, field := range critical {
 		value, present := values[model.ModelType+field.suffix]
@@ -374,8 +428,12 @@ func (cursor *ggufCursor) readValue(valueType uint32, capture bool) (ggufParsedV
 			return ggufParsedValue{}, err
 		}
 	case ggufTypeUint16, ggufTypeInt16:
-		if _, err := cursor.readBytes(2); err != nil {
+		data, err := cursor.readBytes(2)
+		if err != nil {
 			return ggufParsedValue{}, err
+		}
+		if capture && valueType == ggufTypeUint16 {
+			value.uint64 = uint64(cursor.order.Uint16(data))
 		}
 	case ggufTypeUint32:
 		parsed, err := cursor.readUint32()
@@ -386,8 +444,12 @@ func (cursor *ggufCursor) readValue(valueType uint32, capture bool) (ggufParsedV
 			value.uint64 = uint64(parsed)
 		}
 	case ggufTypeInt32, ggufTypeFloat32:
-		if _, err := cursor.readBytes(4); err != nil {
+		data, err := cursor.readBytes(4)
+		if err != nil {
 			return ggufParsedValue{}, err
+		}
+		if capture && valueType == ggufTypeInt32 {
+			value.uint64 = uint64(cursor.order.Uint32(data))
 		}
 	case ggufTypeBool:
 		bytes, err := cursor.readBytes(1)
@@ -401,12 +463,12 @@ func (cursor *ggufCursor) readValue(valueType uint32, capture bool) (ggufParsedV
 			value.uint64 = uint64(bytes[0])
 		}
 	case ggufTypeString:
-		text, err := cursor.readString(maxGGUFStringBytes, true)
+		data, err := cursor.readStringData(maxGGUFStringBytes, true)
 		if err != nil {
 			return ggufParsedValue{}, err
 		}
 		if capture {
-			value.text = text
+			value.text = string(data)
 		}
 	case ggufTypeArray:
 		elementType, err := cursor.readUint32()
@@ -449,31 +511,39 @@ func (cursor *ggufCursor) readValue(valueType uint32, capture bool) (ggufParsedV
 	return value, nil
 }
 
-func (cursor *ggufCursor) readString(limit int, resourceLimit bool) (string, error) {
-	length, err := cursor.readUint64()
+func (cursor *ggufCursor) readString(limit int) (string, error) {
+	data, err := cursor.readStringData(limit, false)
 	if err != nil {
 		return "", err
 	}
-	if length > uint64(limit) {
-		if resourceLimit {
-			return "", errGGUFMetadataTooLarge
-		}
-		return "", errInvalidGGUFMetadata
-	}
-	bytes, err := cursor.readBytes(length)
-	if err != nil {
-		return "", err
-	}
-	if !utf8.Valid(bytes) {
-		return "", errInvalidGGUFMetadata
-	}
-	value := string(bytes)
+	value := string(data)
 	for _, character := range value {
 		if isUnsafeRune(character) {
 			return "", errInvalidGGUFMetadata
 		}
 	}
 	return value, nil
+}
+
+func (cursor *ggufCursor) readStringData(limit int, metadataValue bool) ([]byte, error) {
+	length, err := cursor.readUint64()
+	if err != nil {
+		return nil, err
+	}
+	if length > uint64(limit) {
+		if metadataValue {
+			return nil, errGGUFMetadataTooLarge
+		}
+		return nil, errInvalidGGUFMetadata
+	}
+	data, err := cursor.readBytes(length)
+	if err != nil {
+		return nil, err
+	}
+	if !utf8.Valid(data) {
+		return nil, errInvalidGGUFMetadata
+	}
+	return data, nil
 }
 
 func (cursor *ggufCursor) readUint32() (uint32, error) {
@@ -536,7 +606,11 @@ func validGGUFMetadataKey(key string) bool {
 	if key == "" || len(key) > maxGGUFMetadataKey {
 		return false
 	}
-	for _, segment := range strings.Split(key, ".") {
+	for index, segment := range strings.Split(key, ".") {
+		// Indexed provenance keys contain a decimal namespace component.
+		if index > 0 && decimalDigits(segment) {
+			continue
+		}
 		if segment == "" || segment[0] < 'a' || segment[0] > 'z' {
 			return false
 		}

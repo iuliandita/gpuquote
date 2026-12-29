@@ -422,9 +422,14 @@ func TestGGUFMergeStandaloneAndSplit(t *testing.T) {
 		first := part
 		first.path = "model-00001-of-00002.gguf"
 		first.gguf.TensorTypes = []uint32{8, 2}
+		first.splitIndex, first.splitCount, first.splitTensors = ggufUint64Pointer(0), ggufUint64Pointer(2), ggufUint64Pointer(2)
 		second := cloneGGUFTestPart(first)
 		second.path = "model-00002-of-00002.gguf"
+		second.splitIndex = ggufUint64Pointer(1)
 		second.gguf.TensorTypes = []uint32{7, 8}
+		second.tensorNames = map[string]struct{}{"second_weight": {}}
+		second.model = ModelMetadata{Architectures: []string{}}
+		second.gguf.FileType = nil
 		artifact, err := mergeGGUFParts(repository, groups[0], []parsedGGUFPart{second, first})
 		if err != nil {
 			t.Fatalf("mergeGGUFParts() error = %v", err)
@@ -454,6 +459,12 @@ func TestGGUFMergeRejectsMismatchAndInvalidInputs(t *testing.T) {
 	}
 	second := cloneGGUFTestPart(first)
 	second.path = "model-00002-of-00002.gguf"
+	first.splitIndex, first.splitCount, first.splitTensors = ggufUint64Pointer(0), ggufUint64Pointer(2), ggufUint64Pointer(2)
+	second.splitIndex, second.splitCount, second.splitTensors = ggufUint64Pointer(1), ggufUint64Pointer(2), ggufUint64Pointer(2)
+	second.tensorNames = map[string]struct{}{"second_weight": {}}
+	if _, err := mergeGGUFParts(repository, groups[0], []parsedGGUFPart{first, second}); err != nil {
+		t.Fatalf("baseline merge: %v", err)
+	}
 
 	tests := []struct {
 		name   string

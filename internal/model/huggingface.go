@@ -90,37 +90,26 @@ func (resolver *huggingFaceResolver) Resolve(ctx context.Context, request Resolv
 
 	operation := *resolver
 	operation.http.now = func() time.Time { return collectedAt }
-	primary, _, resolutionErr := operation.resolveRepository(
-		ctx,
-		RepositoryPrimary,
-		request.RepositoryID,
-		primaryRevision,
-	)
-	if resolutionErr != nil {
-		return Profile{}, resolutionErr
-	}
-
-	repositories := []Repository{primary}
-	if request.GGUFRepositoryID != "" {
-		gguf, _, ggufErr := operation.resolveRepository(
-			ctx,
-			RepositoryExplicitGGUF,
-			request.GGUFRepositoryID,
-			ggufRevision,
-		)
-		if ggufErr != nil {
-			return Profile{}, ggufErr
-		}
-		repositories = append(repositories, gguf)
-	}
-
 	profile := Profile{
 		SchemaVersion: CurrentSchemaVersion,
-		Repositories:  repositories,
+		Repositories:  []Repository{},
 		Artifacts:     []Artifact{},
 		Dispositions:  []Disposition{},
 		CollectedAt:   collectedAt,
 	}
+	if err := operation.collectRepository(ctx, &profile, RepositoryPrimary, request.RepositoryID, primaryRevision); err != nil {
+		return Profile{}, err
+	}
+	if request.GGUFRepositoryID != "" {
+		if err := operation.collectRepository(ctx, &profile, RepositoryExplicitGGUF, request.GGUFRepositoryID, ggufRevision); err != nil {
+			return Profile{}, err
+		}
+	}
+	if ctx.Err() != nil {
+		return Profile{}, newHubResolutionError(operation.http.failureForError(ctx, ctx.Err(), FailureRequestFailed), 0, 0)
+	}
+	profile.Artifacts = SortArtifacts(profile.Artifacts)
+	profile.Dispositions = SortDispositions(profile.Dispositions)
 	if err := profile.Validate(); err != nil {
 		return Profile{}, newHubResolutionError(FailureInvalidResponse, 0, 0)
 	}
@@ -148,7 +137,7 @@ func (resolver *huggingFaceResolver) validateRequest(
 		}
 		return primaryRevision, "", nil
 	}
-	if request.GGUFRepositoryID == request.RepositoryID || ValidateRepositoryID(request.GGUFRepositoryID) != nil {
+	if strings.EqualFold(request.GGUFRepositoryID, request.RepositoryID) || ValidateRepositoryID(request.GGUFRepositoryID) != nil {
 		return "", "", newHubResolutionError(FailureInvalidRequest, 0, 0)
 	}
 	ggufRevision := request.GGUFRevision
@@ -186,6 +175,10 @@ func (resolver *huggingFaceResolver) resolveRepository(
 	}
 	if ValidateCommitSHA(revision) == nil && revision != info.sha {
 		return Repository{}, nil, newHubResolutionError(FailureRevisionInconsistent, 0, 0)
+	}
+
+	if info.access != AccessPublic && resolver.http.token == "" {
+		return Repository{}, nil, newHubResolutionError(FailureAuthentication, 0, 0)
 	}
 
 	treeURL, treePath, treeBuildErr := buildHuggingFaceTreeURL(resolver.origin, repositoryID, info.sha)
@@ -573,7 +566,8 @@ func buildHuggingFaceModelInfoURL(origin, repositoryID, revision string) (string
 	if !ok || ValidateRepositoryID(repositoryID) != nil || ValidateRevision(revision) != nil {
 		return "", newHubResolutionError(FailureInvalidRequest, 0, 0)
 	}
-	endpoint := canonicalOrigin + "/api/models/" + escapedRepositoryID(repositoryID) + "/revision/" + url.PathEscape(revision)
+	endpoint := canonicalOrigin + "/api/models/" + escapedRepositoryID(repositoryID) + "/revision/" + url.PathEscape(revision) +
+		"?expand%5B%5D=sha&expand%5B%5D=private&expand%5B%5D=gated&expand%5B%5D=siblings&expand%5B%5D=config&expand%5B%5D=safetensors&expand%5B%5D=gguf"
 	if len(endpoint) > maxURLBytes {
 		return "", newHubResolutionError(FailureInvalidRequest, 0, 0)
 	}

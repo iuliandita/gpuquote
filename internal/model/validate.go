@@ -251,6 +251,7 @@ func (m ModelMetadata) Validate() error {
 		{name: "model.context_length", value: m.ContextLength},
 		{name: "model.layer_count", value: m.LayerCount},
 		{name: "model.hidden_size", value: m.HiddenSize},
+		{name: "model.intermediate_size", value: m.IntermediateSize},
 		{name: "model.attention_head_count", value: m.AttentionHeadCount},
 		{name: "model.kv_head_count", value: m.KVHeadCount},
 		{name: "model.key_head_dimension", value: m.KeyHeadDimension},
@@ -519,6 +520,10 @@ func fixedReasonMessage(code ReasonCode) (string, bool) {
 		return ReasonMessageMetadataMissing, true
 	case ReasonMetadataConflict:
 		return ReasonMessageMetadataConflict, true
+	case ReasonMetadataUnavailable:
+		return ReasonMessageMetadataUnavailable, true
+	case ReasonMetadataTooLarge:
+		return ReasonMessageMetadataTooLarge, true
 	case ReasonPickleUnsupported:
 		return ReasonMessagePickleUnsupported, true
 	case ReasonArithmeticOverflow:

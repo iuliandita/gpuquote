@@ -33,6 +33,7 @@ func TestConfigExtractsOnlyGenericStandardFields(t *testing.T) {
 		Architectures:        []string{"SyntheticForCausalLM", "SyntheticForSequenceClassification"},
 		DeclaredDType:        "float16",
 		DeclaredQuantization: "synthetic_quant",
+		UnsupportedLayout:    true,
 		ContextLength:        uint64Pointer(8192),
 		LayerCount:           uint64Pointer(32),
 		HiddenSize:           uint64Pointer(4096),

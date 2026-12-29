@@ -74,9 +74,18 @@ func TestHuggingFacePinsMutableRevisionBeforeTreeReads(t *testing.T) {
 			Access:    AccessPublic,
 			SourceURL: server.URL + "/synthetic-owner/synthetic-model/tree/" + testPrimarySHA,
 		}},
-		Artifacts:    []Artifact{},
-		Dispositions: []Disposition{},
-		CollectedAt:  collectedAt.UTC(),
+		Artifacts: []Artifact{},
+		Dispositions: []Disposition{
+			{
+				RepositoryRole: RepositoryPrimary, SourceID: "primary:gguf:weights/a.gguf", Format: FormatGGUF,
+				Status: DispositionUnknown, Reasons: []Reason{{Code: ReasonInvalidMetadata, Field: "gguf", Message: ReasonMessageInvalidMetadata}},
+			},
+			{
+				RepositoryRole: RepositoryPrimary, SourceID: "weights/z.safetensors", Format: FormatSafetensors,
+				Status: DispositionRejected, Reasons: []Reason{{Code: ReasonUnsupportedFormat, Field: "format", Message: ReasonMessageUnsupportedFormat}},
+			},
+		},
+		CollectedAt: collectedAt.UTC(),
 	}
 	if !reflect.DeepEqual(profile, wantProfile) {
 		t.Errorf("Resolve() profile = %#v, want %#v", profile, wantProfile)
@@ -406,7 +415,7 @@ func TestHuggingFaceClassifiesPublicPrivateAndGatedAccess(t *testing.T) {
 			info := `{"id":"synthetic-owner/access","sha":"` + testPrimarySHA + `"` + test.accessJSON + `}`
 			server := newSyntheticHubServer(t, info, `[]`, nil)
 			defer server.Close()
-			profile, err := newHuggingFaceResolver(server.URL, "", server.Client(), nil).Resolve(
+			profile, err := newHuggingFaceResolver(server.URL, "synthetic-token", server.Client(), nil).Resolve(
 				context.Background(), ResolveRequest{RepositoryID: "synthetic-owner/access"},
 			)
 			if test.wantCode != "" {

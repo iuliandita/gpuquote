@@ -221,7 +221,7 @@ func TestGGUFMetadataRejectsMalformedInputs(t *testing.T) {
 			return buffer.Bytes()
 		}, want: errGGUFMetadataTooLarge},
 		{name: "control string", payload: func() []byte {
-			return buildGGUFTestFile(t, ggufLittleEndian, 3, []ggufTestKV{{key: "extra.value", valueType: ggufTypeString, value: "bad\x00"}}, nil)
+			return buildGGUFTestFile(t, ggufLittleEndian, 3, []ggufTestKV{{key: "general.architecture", valueType: ggufTypeString, value: "bad\x00"}}, nil)
 		}, want: errInvalidGGUFMetadata},
 		{name: "invalid bool", payload: func() []byte {
 			payload := buildGGUFTestFile(t, ggufLittleEndian, 3, []ggufTestKV{{key: "extra.flag", valueType: ggufTypeBool, value: true}}, nil)
